@@ -374,8 +374,14 @@ const SYN = new Map(Object.entries({vc:["=vc","venture capital","type:investor /
   startup:["startup","start-up"],startups:["startup","start-up"],scaleup:["scaleup","scale-up"],scaleups:["scaleup","scale-up"],disabled:["disabilit"],defense:["defence","defense"],medical:["medical","medtech","health"],seville:["sevilla","seville"],
   brussels:["brussels","brussel","bruxelles"],bruxelles:["brussels","brussel","bruxelles"],brussel:["brussels","brussel","bruxelles"],warsaw:["warsaw","warszawa"],warszawa:["warsaw","warszawa"],cracow:["krakow"],
   aceleradora:["accelerator"],incubadora:["incubator"],incubateur:["incubator"],mujeres:["women"],kobiety:["women"],femmes:["women","femmes"],przetarg:["procurement","tender"],zamowienia:["procurement","zamowien"],uk:["=uk","united kingdom"],
-  oasc:["=oasc","partner:oasc"],vub:["=vub","partner:vub"],ccic:["=ccic","partner:ccic"],rdfw:["=rdfw","partner:rdfw"],edtechhub:["edtechhub","partner:edtechhub"]}));
-const WHOLE = new Set(['eu','ict','iot','hr','ip','us','vr','esa','eic','eit']);
+  "r&d":["r&d","r & d","research and development","research & development"]}));
+const WHOLE = new Set(['eu','ict','iot','hr','ip','us','vr','esa','eic','eit','oasc','vub','ccic','rdfw']);
+
+
+const PALIAS = Object.entries({OASC:["open & agile smart cities","open and agile smart cities","oasc"], VUB:["vrije universiteit brussel","vub"],
+  CCIC:["caceres chamber of commerce","ccic"], RDFW:["regional development fund of western greece","rdfw"], EdTechHub:["edtechhub accelerator","edtechhub"],
+  "28Digital":["28digital"], CodeBase:["codebase"], "NCSR Demokritos":["ncsr demokritos","demokritos"],
+  "University of Edinburgh":["university of edinburgh","edinburgh university","uedin"], "Startup Poland":["fundacja startup poland","startup poland"]});
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const hayOf = o => o._h || (o._h = fold([o.name, o.city, o.country, o.org_type, o.description, o.service_area.map(p=>PILLAR_LABEL[p]).join(' ')].join(' ')));
 const RX = new Map();
@@ -395,11 +401,26 @@ function rx(w){
 function hit(o, w){
   if (w.startsWith('type:')) return fold(o.org_type) === w.slice(5);
   if (w.startsWith('code:')) return o.service_area.some(p => p.toLowerCase() === w.slice(5));
-  if (w.startsWith('partner:')) return (o.accend_partner_network||'').toLowerCase().split(/;\s*/).includes(w.slice(8));
   return rx(w).test(hayOf(o));
 }
+
+const words = q => q.replace(/(^|[^a-z0-9])([a-z])\s*&\s*([a-z])(?![a-z0-9])/g, '$1$2&$3').split(/[\s,;:()"\/]+/)
+  .flatMap(w => /^[a-z]&[a-z]$/.test(w) ? [w] : w.split('&')).filter(Boolean);
+const allHit = (o, ws) => ws.every(w => (SYN.get(w) || [w.replace(/^=+/, '')]).some(x => hit(o, x)));
+let parsed = null;
+function parseQ(){
+  if (parsed && parsed.src === S.q) return parsed;
+  const q = fold(S.q).slice(0, 200).replace(/\s+/g, ' ').trim(), partner = [];
+  for (const [name, al] of PALIAS) for (const a of al){
+    const i = (' ' + q + ' ').indexOf(' ' + a + ' ');
+    if (i >= 0){ partner.push({name, rest: words((' ' + q + ' ').replace(' ' + a + ' ', ' '))}); break; }
+  }
+  return parsed = {src: S.q, words: words(q), partner};
+}
 function found(o){
-  return fold(S.q).slice(0, 200).split(/[\s,;:()"&\/]+/).filter(Boolean).every(w => (SYN.get(w) || [w.replace(/^=+/, '')]).some(x => hit(o, x)));
+  const p = parseQ();
+  if (allHit(o, p.words)) return true;
+  return p.partner.some(x => (o.accend_partner_network || '').split(/;\s*/).includes(x.name) && allHit(o, x.rest));
 }
 function matches(o, skip){
   if (skip !== "country" && S.country && o.country_code !== S.country) return false;
@@ -769,7 +790,15 @@ function renderCard(){
       '</dl>' +
     '</div>' +
   '</div>';
-  el("cback").addEventListener("click", () => { S.sel = null; render(); });
+  el("cback").addEventListener("click", () => { const id = S.sel; S.sel = null; render(); focusRow(id); });
+}
+
+function focusRow(id){
+  const list = el("reg-list"), row = [...list.querySelectorAll(".row")].find(r => r.dataset.id === id);
+  if (!row){ list.tabIndex = -1; list.focus({preventScroll:true}); return; }
+  const top = row.offsetTop - list.offsetTop;
+  if (top < list.scrollTop || top + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top;
+  row.focus({preventScroll:true});
 }
 function selectOrg(id){
   S.sel = id; S.card = true;
@@ -778,6 +807,8 @@ function selectOrg(id){
   if (o && (!S.country || S.country !== o.country_code)){  }
 
   render();
+  
+  const back = el("cback"); if (back) back.focus({preventScroll:true});
   if (o && o._x !== null && (o._x < vb[0] || o._x > vb[0]+vb[2] || o._y < vb[1] || o._y > vb[1]+vb[3])){
     setVB(S.country ? countryVB(S.country) : fullVB(), true);
   }
@@ -858,11 +889,14 @@ svg.addEventListener("pointerdown", ev => {
 });
 svg.addEventListener("pointermove", ev => {
   const prev = ptrs.get(ev.pointerId); if (!prev) return;
+  
+  if (ev.pointerType === "mouse" && ev.buttons === 0){ endPtr(ev); return; }
   const cur = {x:ev.clientX, y:ev.clientY};
-  ptrs.set(ev.pointerId, cur);
   if (ptrs.size === 1){
     const dx = cur.x - prev.x, dy = cur.y - prev.y;
+    
     if (!dragged && Math.hypot(dx, dy) < 3) return;
+    ptrs.set(ev.pointerId, cur);
     if (!dragged){
       dragged = true; svg.classList.add("dragging"); hideTip();
       try { svg.setPointerCapture(ev.pointerId); } catch (e) {}
@@ -870,6 +904,7 @@ svg.addEventListener("pointermove", ev => {
     const sc = clientToMap(0,0)[2];
     applyVB([vb[0] - dx/sc, vb[1] - dy/sc, vb[2], vb[3]]);
   } else if (ptrs.size === 2){
+    ptrs.set(ev.pointerId, cur);
     const [a,b] = [...ptrs.values()];
     const d = Math.hypot(a.x-b.x, a.y-b.y), mid = [(a.x+b.x)/2, (a.y+b.y)/2];
     if (!dragged){ dragged = true; try { svg.setPointerCapture(ev.pointerId); } catch (e) {} }
@@ -881,7 +916,7 @@ svg.addEventListener("pointermove", ev => {
   }
 });
 function endPtr(ev){
-  ptrs.delete(ev.pointerId);
+  if (!ptrs.delete(ev.pointerId)) return;
   if (ptrs.size < 2){ pinchD = 0; pinchMid = null; }
   if (ptrs.size === 0){
     svg.classList.remove("dragging");
@@ -889,8 +924,9 @@ function endPtr(ev){
     setTimeout(() => { dragged = false; }, 0);
   }
 }
-svg.addEventListener("pointerup", endPtr);
-svg.addEventListener("pointercancel", endPtr);
+
+addEventListener("pointerup", endPtr);
+addEventListener("pointercancel", endPtr);
 svg.addEventListener("click", ev => { if (dragged){ ev.stopPropagation(); ev.preventDefault(); } }, true);
 
 
@@ -935,7 +971,9 @@ let rz, rw = innerWidth; addEventListener("resize", () => { if (innerWidth === r
   if (window.parent === window) return;
   var last = 0;
   function post(){
-    var h = Math.ceil(document.documentElement.scrollHeight);
+    
+    
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
     if (h !== last){ last = h; window.parent.postMessage({accendAtlasHeight: h}, '*'); }
   }
   new ResizeObserver(post).observe(document.body);
